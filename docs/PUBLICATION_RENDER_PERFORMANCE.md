@@ -78,3 +78,37 @@ be reused; they need not be recomputed to benchmark rendering.
 
 WarpX/openPMD reference:
 https://warpx.readthedocs.io/en/26.03/dataanalysis/openpmd.html
+
+## LYNX production restart
+
+`examples/lynx/submit_analysis_pair.sh BUNDLE EXPECTED_SHA` validates both run
+plans and the pinned checkout on login, then submits the two established cases.
+It uses `multichannel_lfmetrics_lynx.sh`, novas04 exclusively, 300 GiB, and two
+CPUs for two independent frame workers. The two jobs therefore run sequentially.
+Git is never called on a compute node. The existing BLAKE2 installation issue is
+not changed by this launcher.
+
+SOFT reuses completed spectra, final IDs and backtracking from
+`post/publication_0faa3951_e20`. Completed figures require both a PNG and matching
+manifest; an interrupted frame is rendered again in the new output directory.
+HARD starts the full pipeline. Heavy preparation stages run in separate processes
+before the frame pool, so their arrays are released between stages.
+
+Each job has a new `publication_SHA8_eTHRESHOLD_JOBID` directory and a unified
+`fig9` gallery containing links to old and new figures. Reused products retain
+their original manifests. Keep the original SOFT directory: the new gallery,
+selection and backtracking link to it. An `analysis_plan.json` records the work;
+`analysis_provenance.json` with `status: PASS` is written only after completion.
+`RUN/analysis_output_dir.txt` records the new output directory. Existing source
+validation, old logs and previous job IDs are retained.
+
+The LYNX trial at step 1200 measured 224.535 s and 24.235 GiB worker peak RSS.
+Its PNG pixels and manifest matched the original (excluding the output paths).
+The original interval between manifests was about 1265 s; the approximate 5.6x
+comparison used different nodes. Two-worker throughput still needs measuring on
+the real cases.
+
+Three additional restart tests exercise the full CLI pipeline, two spawned
+workers, partial and complete reuse, mismatched source/selection rejection, and
+pair submission with mocked Slurm. Both run plans must pass before either job is
+submitted. The renderer and its LYNX-validated settings are unchanged.
