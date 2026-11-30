@@ -13,7 +13,9 @@ source "$HOME/apps/env/multichannel_lfmetrics_lynx.sh"
 export PYTHONPATH="$REPO/src" MPLBACKEND=Agg PYTHONUNBUFFERED=1
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 OUT="$RUN/post/publication_${SHA:0:8}_e${THRESHOLD}_${SLURM_JOB_ID}"
+WORKERS=$(python -B "$REPO/examples/lynx/choose_replot_workers.py" "$RUN" "$CACHE")
+printf '[LYNX] render_workers=%s (two for raw input; four for a complete display cache)\n' "$WORKERS"
 python -B "$REPO/examples/lynx/run_publication_analysis.py" "$RUN" \
     --reuse "$REUSE" --rerender --output "$OUT" \
-    --source-validation "$PROOF" --source-sha "$SHA" --workers 4 \
+    --source-validation "$PROOF" --source-sha "$SHA" --workers "$WORKERS" \
     --magnetic-style circulation --particle-cache-dir "$CACHE"

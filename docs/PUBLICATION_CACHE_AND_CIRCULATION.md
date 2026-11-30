@@ -69,12 +69,21 @@ rendering. Changing an existing completed plot never requires new backtracking.
 
 `examples/lynx/submit_replot_circulation.sh BUNDLE EXPECTED_SHA soft` validates
 the completed analysis pointed to by `analysis_output_dir.txt` and submits a
-four-worker, four-CPU job on novas04 with the established 300 GiB allocation and
+four-CPU job on novas04 with the established 300 GiB allocation and
 environment. Use `hard` for HARD after its current analysis completes. The job
 reuses spectra, final IDs and trajectories, rerenders every figure in a new
 directory and creates/reuses the display cache. The first run still pays for
 raw preparation. Four-worker real throughput and peak RSS must be measured;
 neither fourfold scaling nor the synthetic cache speedup is guaranteed.
+
+The real HARD logs subsequently showed a process-lifetime peak of 112.9 GiB.
+Four simultaneous raw readers therefore have no validated margin in 300 GiB.
+The launcher now uses **two workers for raw or incomplete caches**, and four
+only when every scheduled display frame already has a nonempty cache file.
+Cache contents/fingerprints are still validated by the renderer; stale caches
+raise an error rather than falling back to four raw readers. Process-lifetime
+peaks are not current usage and need not coincide, but this is a conservative
+choice based on the new measurement.
 
 Original output/job pointers are saved before updating them. Old figures stay
 available for direct comparison. Git validation runs on login, never on compute.
