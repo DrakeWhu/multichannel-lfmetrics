@@ -14,3 +14,6 @@ Initial scope:
 - write contract CSVs for campaign-workflow and MORBO
 
 This repository does not run WarpX simulations.
+
+For bounded parallel publication rendering and the one-frame LYNX comparison
+protocol, see [Publication rendering performance](docs/PUBLICATION_RENDER_PERFORMANCE.md).

@@ -32,6 +32,10 @@ class PublicationParticleFrame:
         return int(self.ids.size)
 
     def validate(self) -> None:
+        self._validate(check_unique_ids=True)
+
+    def _validate(self, *, check_unique_ids: bool) -> None:
+        """Validate arrays; only the HDF5 reader may reuse its ID check."""
         self.particles.validate()
         if self.step != self.particles.step:
             raise ValueError(
@@ -56,7 +60,7 @@ class PublicationParticleFrame:
                 f"Particle ID shape {ids.shape} does not match "
                 f"particle size {self.particles.size}"
             )
-        if np.unique(ids).size != ids.size:
+        if check_unique_ids and np.unique(ids).size != ids.size:
             raise ValueError("Particle IDs must be unique")
 
         energy = np.asarray(self.energy_MeV, dtype=float)
@@ -99,6 +103,10 @@ class PublicationParticlePlaneSelection:
 
     def validate(self) -> None:
         self.frame.validate()
+        self._validate_masks()
+
+    def _validate_masks(self) -> None:
+        """Check the selection without revalidating an unchanged frame."""
         expected = (self.frame.size,)
         for name in (
             "in_slab_mask",
@@ -190,7 +198,9 @@ def read_publication_particle_frame(
         particles=particles,
         energy_MeV=np.asarray(energy, dtype=float),
     )
-    frame.validate()
+    # read_particle_ids_from_h5 has already checked global ID uniqueness.
+    # Keep all the other array, unit, shape and finite-value checks here.
+    frame._validate(check_unique_ids=False)
     return frame
 
 
@@ -219,6 +229,38 @@ def select_publication_particle_plane(
 
     frame.validate()
 
+    tracked = np.asarray(tracked_ids, dtype=np.uint64)
+    if tracked.ndim != 1 or tracked.size == 0:
+        raise ValueError("tracked_ids must be a non-empty 1D array")
+    if np.unique(tracked).size != tracked.size:
+        raise ValueError("tracked_ids must be unique")
+
+    tracked_in_frame = np.isin(frame.ids, tracked, assume_unique=True)
+    missing = tracked[~np.isin(tracked, frame.ids, assume_unique=True)]
+    return _select_particle_plane_with_membership(
+        frame, tracked_in_frame, missing,
+        plane=plane, coordinate_m=coordinate_m,
+        slab_half_width_m=slab_half_width_m,
+    )
+
+
+def _select_particle_plane_with_membership(
+    frame: PublicationParticleFrame,
+    tracked_in_frame: np.ndarray,
+    missing_tracked_ids: np.ndarray,
+    *,
+    plane: PlaneName,
+    coordinate_m: float,
+    slab_half_width_m: float,
+) -> PublicationParticlePlaneSelection:
+    """Select a slab using a validated frame and fixed membership masks.
+
+    This internal path is shared by the public selector and the v3 renderer.
+    The renderer reads and validates the frame and tracked IDs once, then
+    reuses their membership for all three planes. It does not cache validation
+    on mutable arrays beyond that one synchronous render call.
+    """
+
     normalized_plane = str(plane).strip().lower()
     if normalized_plane not in _PLANE_AXES:
         raise ValueError("plane must be one of: xy, xz, yz")
@@ -230,12 +272,6 @@ def select_publication_particle_plane(
     if not np.isfinite(half_width) or half_width < 0.0:
         raise ValueError("slab_half_width_m must be finite and non-negative")
 
-    tracked = np.asarray(tracked_ids, dtype=np.uint64)
-    if tracked.ndim != 1 or tracked.size == 0:
-        raise ValueError("tracked_ids must be a non-empty 1D array")
-    if np.unique(tracked).size != tracked.size:
-        raise ValueError("tracked_ids must be unique")
-
     horizontal_axis, vertical_axis, normal_axis = _PLANE_AXES[normalized_plane]
     normal_values = np.asarray(
         getattr(frame.particles, f"{normal_axis}_m"),
@@ -246,10 +282,8 @@ def select_publication_particle_plane(
         8.0 * np.finfo(float).eps * max(1.0, abs(coordinate)),
     )
     in_slab = np.abs(normal_values - coordinate) <= half_width + tolerance
-    tracked_in_frame = np.isin(frame.ids, tracked, assume_unique=True)
     tracked_mask = in_slab & tracked_in_frame
     background_mask = in_slab & ~tracked_in_frame
-    missing = tracked[~np.isin(tracked, frame.ids, assume_unique=True)]
 
     result = PublicationParticlePlaneSelection(
         frame=frame,
@@ -263,7 +297,7 @@ def select_publication_particle_plane(
         tracked_in_frame_mask=np.asarray(tracked_in_frame, dtype=bool),
         background_mask=np.asarray(background_mask, dtype=bool),
         tracked_mask=np.asarray(tracked_mask, dtype=bool),
-        missing_tracked_ids=np.asarray(missing, dtype=np.uint64),
+        missing_tracked_ids=np.asarray(missing_tracked_ids, dtype=np.uint64),
     )
-    result.validate()
+    result._validate_masks()
     return result

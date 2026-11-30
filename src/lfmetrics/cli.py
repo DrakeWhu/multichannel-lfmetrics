@@ -111,6 +111,19 @@ def build_parser() -> argparse.ArgumentParser:
     backtrack.add_argument("--diagnostics-dir", default="3D")
     backtrack.add_argument("--output-dir", type=Path, required=True)
 
+    publication_frames = subparsers.add_parser(
+        "render-publication-frames",
+        help="Render v3 publication panels with a bounded number of processes.",
+    )
+    publication_frames.add_argument("case_dir", type=Path)
+    publication_frames.add_argument("--ids", type=Path, required=True)
+    publication_frames.add_argument("--output-dir", type=Path, required=True)
+    publication_frames.add_argument("--case-label", required=True)
+    publication_frames.add_argument("--workers", type=int, default=1)
+    publication_frames.add_argument("--steps", type=int, nargs="+", default=None)
+    publication_frames.add_argument("--particle-directory", default="3D")
+    publication_frames.add_argument("--field-directory", default="fields3D")
+
     trajectory = subparsers.add_parser(
         "analyze-trajectories",
         help="Analyze a bunch_trajectories.npz file by origin cohort and energy crossings.",
@@ -308,6 +321,15 @@ def _main(argv: Sequence[str] | None = None) -> int:
         output = select_final_bunch_command(args)
     elif args.command == "backtrack-bunch":
         output = backtrack_bunch_command(args)
+    elif args.command == "render-publication-frames":
+        from .publication_batch import render_publication_frames
+        render_publication_frames(
+            args.case_dir, args.ids, args.output_dir,
+            case_label=args.case_label, workers=args.workers, steps=args.steps,
+            particle_directory=args.particle_directory,
+            field_directory=args.field_directory,
+        )
+        output = args.output_dir
     elif args.command == "analyze-trajectories":
         output = analyze_trajectories_command(args)
     elif args.command == "analyze-trajectory-physics":

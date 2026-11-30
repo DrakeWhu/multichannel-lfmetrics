@@ -18,7 +18,7 @@ from .publication_particles import (
     PublicationParticleFrame,
     read_publication_particle_frame,
     read_tracked_particle_ids,
-    select_publication_particle_plane,
+    _select_particle_plane_with_membership,
 )
 from .wake_fields import _assert_plane_compatible
 
@@ -542,16 +542,16 @@ def write_publication_fig9_snapshot(
         energy_vmax = 1.0e-6
     energy_vmin = 0.0
 
-    selection_xy = select_publication_particle_plane(
-        frame, tracked_ids, plane="xy", coordinate_m=center_z,
+    selection_xy = _select_particle_plane_with_membership(
+        frame, tracked_present, missing_tracked, plane="xy", coordinate_m=center_z,
         slab_half_width_m=slab_half_width
     )
-    selection_xz = select_publication_particle_plane(
-        frame, tracked_ids, plane="xz", coordinate_m=center_y,
+    selection_xz = _select_particle_plane_with_membership(
+        frame, tracked_present, missing_tracked, plane="xz", coordinate_m=center_y,
         slab_half_width_m=slab_half_width
     )
-    selection_yz = select_publication_particle_plane(
-        frame, tracked_ids, plane="yz", coordinate_m=center_x,
+    selection_yz = _select_particle_plane_with_membership(
+        frame, tracked_present, missing_tracked, plane="yz", coordinate_m=center_x,
         slab_half_width_m=slab_half_width
     )
 
