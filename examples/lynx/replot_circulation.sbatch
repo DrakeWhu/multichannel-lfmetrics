@@ -18,4 +18,4 @@ printf '[LYNX] render_workers=%s (two for raw input; four for a complete display
 python -B "$REPO/examples/lynx/run_publication_analysis.py" "$RUN" \
     --reuse "$REUSE" --rerender --output "$OUT" \
     --source-validation "$PROOF" --source-sha "$SHA" --workers "$WORKERS" \
-    --magnetic-style circulation --particle-cache-dir "$CACHE"
+    --magnetic-style filtered --particle-cache-dir "$CACHE"

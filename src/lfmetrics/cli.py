@@ -122,10 +122,12 @@ def build_parser() -> argparse.ArgumentParser:
     publication_frames.add_argument("--output-dir", type=Path, required=True)
     publication_frames.add_argument("--case-label", required=True)
     publication_frames.add_argument("--workers", type=int, default=1)
-    publication_frames.add_argument("--magnetic-style", choices=("legacy", "circulation"), default="legacy")
+    publication_frames.add_argument("--magnetic-style", choices=("legacy", "circulation", "filtered"), default="legacy")
     publication_frames.add_argument("--particle-cache-dir", type=Path)
+    publication_frames.add_argument("--require-particle-cache", action="store_true",
+                                    help="Fail rather than load a full raw frame when a display cache is absent")
     publication_frames.add_argument("--slice-markers", action=argparse.BooleanOptionalAction,
-                                    default=None, help="Mark actual field cuts (default: on for circulation style)")
+                                    default=None, help="Mark actual field cuts (default: on for visible-window styles)")
     publication_frames.add_argument("--steps", type=int, nargs="+", default=None)
     publication_frames.add_argument("--particle-directory", default="3D")
     publication_frames.add_argument("--field-directory", default="fields3D")
@@ -337,7 +339,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
             field_directory=args.field_directory,
             snapshot_options={"magnetic_style": args.magnetic_style,
                               "particle_cache_dir": args.particle_cache_dir,
-                              "show_slice_markers": args.slice_markers},
+                              "show_slice_markers": args.slice_markers,
+                              "require_particle_cache": args.require_particle_cache},
         )
         output = args.output_dir
     elif args.command == "analyze-trajectories":

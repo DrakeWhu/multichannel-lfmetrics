@@ -344,6 +344,7 @@ def write_publication_fig9_snapshot(
     magnetic_style: str = "legacy",
     particle_cache_dir: str | Path | None = None,
     show_slice_markers: bool | None = None,
+    require_particle_cache: bool = False,
 ) -> PublicationFig9SnapshotResult:
     """Write one refined three-panel field/particle snapshot.
 
@@ -415,10 +416,10 @@ def write_publication_fig9_snapshot(
     if not isinstance(dpi, int) or dpi <= 0:
         raise ValueError("dpi must be a positive integer")
 
-    if magnetic_style not in {"legacy", "circulation"}:
-        raise ValueError("magnetic_style must be legacy or circulation")
+    if magnetic_style not in {"legacy", "circulation", "filtered"}:
+        raise ValueError("magnetic_style must be legacy, circulation or filtered")
     if show_slice_markers is None:
-        show_slice_markers = magnetic_style == "circulation"
+        show_slice_markers = magnetic_style != "legacy"
     if type(show_slice_markers) is not bool:
         raise ValueError("show_slice_markers must be a boolean or None")
     started = time.perf_counter()
@@ -433,6 +434,8 @@ def write_publication_fig9_snapshot(
         })
         cache_path = Path(particle_cache_dir) / f"step_{step:06d}.npz"
         cached = load_cache(cache_path, context)
+    if cached is None and require_particle_cache:
+        raise FileNotFoundError("A matching display-particle cache is required; raw reading disabled")
     if cached is None:
         frame = read_publication_particle_frame(particle_path, species="electrons", iteration=int(step))
         cache_metadata = None
@@ -659,12 +662,12 @@ def write_publication_fig9_snapshot(
         rasterized=True,
     )
 
-    if magnetic_style == "circulation":
+    if magnetic_style in {"circulation", "filtered"}:
         x_candidates = np.flatnonzero((x_xy >= x_limits[0]) & (x_xy <= x_limits[1]))
         y_candidates = np.flatnonzero((y_xy >= y_limits[0]) & (y_xy <= y_limits[1]))
         if not x_candidates.size or not y_candidates.size:
             raise ValueError("Magnetic view does not intersect the field grid")
-        count = max(31, quiver_max_arrows_per_axis)
+        count = max(31, quiver_max_arrows_per_axis) if magnetic_style == "circulation" else quiver_max_arrows_per_axis
         qx_indices = x_candidates[np.unique(np.linspace(0, x_candidates.size - 1,
                                      min(count, x_candidates.size)).astype(int))]
         qy_indices = y_candidates[np.unique(np.linspace(0, y_candidates.size - 1,
@@ -688,6 +691,8 @@ def write_publication_fig9_snapshot(
     qnorm = np.clip((qmag - qcolor_floor_t) / denominator, 0.0, 1.0)
     qamp = np.ones_like(qnorm) if magnetic_style == "circulation" else np.power(qnorm, magnetic_gamma)
     display_mask = (qmag > 0.0) if magnetic_style == "circulation" else (qnorm > 0.0)
+    if magnetic_style == "filtered":
+        display_mask &= qamp >= 0.05
     safe_qmag = np.where(qmag > 0.0, qmag, 1.0)
     u_direction = np.divide(
         qbx, safe_qmag, out=np.zeros_like(qbx), where=qmag > 0.0
@@ -700,9 +705,10 @@ def write_publication_fig9_snapshot(
     qc = np.ma.masked_where(~display_mask, qmag / 1.0e3)
     arrow_spacing_um = min((x_limits[1] - x_limits[0]) / max(qx_indices.size - 1, 1),
                            (y_limits[1] - y_limits[0]) / max(qy_indices.size - 1, 1)) * 1e6
-    if magnetic_style == "circulation":
-        qu = qu * (0.75 * arrow_spacing_um)
-        qv = qv * (0.75 * arrow_spacing_um)
+    if magnetic_style in {"circulation", "filtered"}:
+        arrow_fraction = 0.75 if magnetic_style == "circulation" else 1.25
+        qu = qu * (arrow_fraction * arrow_spacing_um)
+        qv = qv * (arrow_fraction * arrow_spacing_um)
     magnetic_quiver = ax_xy.quiver(
         qx_grid * 1.0e6,
         qy_grid * 1.0e6,
@@ -711,9 +717,9 @@ def write_publication_fig9_snapshot(
         qc,
         cmap="inferno",
         angles="xy",
-        scale_units="xy" if magnetic_style == "circulation" else "width",
-        scale=1.0 if magnetic_style == "circulation" else 7.5,
-        width=0.0022 if magnetic_style == "circulation" else 0.0042,
+        scale_units="xy" if magnetic_style != "legacy" else "width",
+        scale=1.0 if magnetic_style != "legacy" else 7.5,
+        width=0.0022 if magnetic_style != "legacy" else 0.0042,
         headwidth=4.4,
         headlength=5.4,
         headaxislength=4.8,
@@ -866,6 +872,8 @@ def write_publication_fig9_snapshot(
             "magnitude percentile are hidden and visible lengths scale nonlinearly"
         ) if magnetic_style == "legacy" else (
             "fixed-length direction arrows in visible window; inferno color encodes B_perp magnitude"
+            if magnetic_style == "circulation" else
+            "thresholded nonlinear-length arrows in visible window; inferno color encodes B_perp magnitude"
         ),
     )
 
@@ -915,6 +923,16 @@ def write_publication_fig9_snapshot(
         manifest["magnetic_length_gamma"] = None
         manifest["result"]["quiver_representation"] = (
             "fixed-length direction arrows in visible window; inferno color encodes B_perp magnitude")
+    if magnetic_style == "filtered":
+        manifest["magnetic_style"] = {
+            "name": "filtered", "sampling": "visible transverse window",
+            "shape": list(qmag.shape), "visible_arrows": int(np.count_nonzero(display_mask)),
+            "length": "nonlinear magnitude above visibility percentile",
+            "color": "B_perp magnitude [kT]",
+            "minimum_display_length_fraction": 0.05,
+            "above_particles": False,
+            "direction_filter": "none; visibility depends only on magnitude",
+        }
     if particle_cache_dir is not None:
         manifest["performance"] = {
             "particle_cache": str(cache_path), "cache_hit": cached is not None,

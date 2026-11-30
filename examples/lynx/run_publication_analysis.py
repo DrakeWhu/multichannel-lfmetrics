@@ -176,7 +176,7 @@ def main():
     parser.add_argument("--source-sha")
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--rerender", action="store_true", help="Render all figures again, reusing analysis products")
-    parser.add_argument("--magnetic-style", choices=("legacy", "circulation"), default="legacy")
+    parser.add_argument("--magnetic-style", choices=("legacy", "circulation", "filtered"), default="legacy")
     parser.add_argument("--particle-cache-dir", type=Path)
     args = parser.parse_args()
     plan = make_plan(args.run, args.reuse)
