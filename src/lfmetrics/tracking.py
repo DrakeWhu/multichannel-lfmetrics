@@ -232,6 +232,8 @@ def backtrack_particle_ids(
     *,
     species: str | None = "electrons",
     diagnostics_dir: str = "3D",
+    workers: int = 1,
+    read_block_size: int = 65536,
 ) -> BunchTrackingResult:
     """Read all diagnostic frames and backtrack a fixed set of persistent IDs."""
 
@@ -262,46 +264,36 @@ def backtrack_particle_ids(
         )
     }
 
-    for frame_index, h5_path in enumerate(files):
-        particles = read_particles_from_h5(h5_path, species=species)
-        step, selected_species, frame_ids, time_s = read_particle_ids_from_h5(
-            h5_path,
-            species=particles.species,
-            iteration=particles.step,
-        )
-        if selected_species != particles.species:
-            raise ValueError("Particle data and ID species do not match")
-        if frame_ids.shape != (particles.size,):
-            raise ValueError(f"Particle ID length mismatch in {h5_path}")
-        if particles.weighting is None:
-            raise ValueError(f"Particle weighting is required for tracking: {h5_path}")
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    from functools import partial
+    import multiprocessing
+    from .tracking_frame import read_tracked_frame
 
-        common_ids, target_index, frame_index_in_particles = np.intersect1d(
-            ids,
-            frame_ids,
-            assume_unique=True,
-            return_indices=True,
-        )
-        del common_ids
+    for name, value in (("workers", workers), ("read_block_size", read_block_size)):
+        if type(value) is not int or value < 1:
+            raise ValueError(f"{name} must be a positive integer")
+    read = partial(read_tracked_frame, target_ids=ids, species=species, block_size=read_block_size)
+
+    def record(frame_index, report):
+        target_index = report["target_index"]
         present[frame_index, target_index] = True
-        steps[frame_index] = step
-        times_s[frame_index] = time_s
+        steps[frame_index] = report["step"]
+        times_s[frame_index] = report["time_s"]
+        for name, values in report["values"].items():
+            arrays[name][frame_index, target_index] = values
+        print(f"[lfmetrics] tracking step={report['step']} present={target_index.size} "
+              f"wall_seconds={report['wall_seconds']:.3f} "
+              f"worker_peak_rss_bytes={report['worker_peak_rss_bytes']}", flush=True)
 
-        px = particles.px_si[frame_index_in_particles]
-        py = particles.py_si[frame_index_in_particles]
-        pz = particles.pz_si[frame_index_in_particles]
-        values = {
-            "x_m": particles.x_m[frame_index_in_particles],
-            "y_m": particles.y_m[frame_index_in_particles],
-            "z_m": particles.z_m[frame_index_in_particles],
-            "px_si": px,
-            "py_si": py,
-            "pz_si": pz,
-            "weighting": particles.weighting[frame_index_in_particles],
-            "energy_MeV": kinetic_energy_MeV(px, py, pz),
-        }
-        for name, selected_values in values.items():
-            arrays[name][frame_index, target_index] = selected_values
+    if workers == 1:
+        for index, path in enumerate(files):
+            record(index, read(path))
+    else:
+        with ProcessPoolExecutor(max_workers=min(workers, len(files)),
+                                 mp_context=multiprocessing.get_context("spawn")) as pool:
+            futures = {pool.submit(read, path): index for index, path in enumerate(files)}
+            for future in as_completed(futures):
+                record(futures[future], future.result())
 
     if not np.all(np.diff(steps) > 0):
         raise ValueError("Diagnostic steps must be strictly increasing")

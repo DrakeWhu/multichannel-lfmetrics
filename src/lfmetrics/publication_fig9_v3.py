@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -182,7 +183,8 @@ def _tracked_frame_mask(
     tracked_ids: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
     present = np.isin(frame.ids, tracked_ids, assume_unique=True)
-    missing = tracked_ids[~np.isin(tracked_ids, frame.ids, assume_unique=True)]
+    # Only the small matched cohort is needed to derive missing target IDs.
+    missing = tracked_ids[~np.isin(tracked_ids, frame.ids[present], assume_unique=True)]
     return np.asarray(present, dtype=bool), np.asarray(missing, dtype=np.uint64)
 
 
@@ -339,6 +341,8 @@ def write_publication_fig9_snapshot(
     field_slice_method: str = "linear",
     quiver_max_arrows_per_axis: int = 23,
     dpi: int = 220,
+    magnetic_style: str = "legacy",
+    particle_cache_dir: str | Path | None = None,
 ) -> PublicationFig9SnapshotResult:
     """Write one refined three-panel field/particle snapshot.
 
@@ -410,11 +414,27 @@ def write_publication_fig9_snapshot(
     if not isinstance(dpi, int) or dpi <= 0:
         raise ValueError("dpi must be a positive integer")
 
-    frame = read_publication_particle_frame(
-        particle_path,
-        species="electrons",
-        iteration=int(step),
-    )
+    if magnetic_style not in {"legacy", "circulation"}:
+        raise ValueError("magnetic_style must be legacy or circulation")
+    started = time.perf_counter()
+    cache_path, context, cached = None, None, None
+    if particle_cache_dir is not None:
+        from .publication_cache import cache_context, load_cache
+        context = cache_context((particle_path, field_path, tracked_path), {
+            "slab_half_width": slab_half_width, "transverse_half_width": transverse_half_width,
+            "xi_padding_back": xi_padding_back, "xi_padding_front": xi_padding_front,
+            "max_background_points": max_background_points_per_panel,
+            "field_slice_method": field_slice_method,
+        })
+        cache_path = Path(particle_cache_dir) / f"step_{step:06d}.npz"
+        cached = load_cache(cache_path, context)
+    if cached is None:
+        frame = read_publication_particle_frame(particle_path, species="electrons", iteration=int(step))
+        cache_metadata = None
+    else:
+        frame, cache_metadata = cached
+    if frame.step != int(step):
+        raise ValueError("Cached particle step does not match requested step")
     tracked_ids = read_tracked_particle_ids(tracked_path)
     tracked_present, missing_tracked = _tracked_frame_mask(frame, tracked_ids)
     if not np.any(tracked_present):
@@ -583,6 +603,27 @@ def write_publication_fig9_snapshot(
     tracked_xz_indices = np.flatnonzero(tracked_xz_mask)
     tracked_yz_indices = np.flatnonzero(tracked_yz_mask)
 
+    background_counts = {
+        "xy": int(np.count_nonzero(background_xy_mask)),
+        "xz": int(np.count_nonzero(background_xz_mask)),
+        "yz": int(np.count_nonzero(background_yz_mask)),
+    }
+    total_particles = frame.size
+    if cache_metadata is not None:
+        background_counts = cache_metadata["background_counts"]
+        total_particles = cache_metadata["n_electrons_total"]
+        background_xy_indices = cache_metadata["background_indices"]["xy"]
+        background_xz_indices = cache_metadata["background_indices"]["xz"]
+        background_yz_indices = cache_metadata["background_indices"]["yz"]
+    elif cache_path is not None:
+        from .publication_cache import save_cache
+        retained = np.unique(np.concatenate((np.flatnonzero(tracked_present),
+                             background_xy_indices, background_xz_indices, background_yz_indices)))
+        save_cache(cache_path, context, frame, retained, background_counts,
+                   {"xy": background_xy_indices, "xz": background_xz_indices, "yz": background_yz_indices})
+    preparation_seconds = time.perf_counter() - started
+    draw_started = time.perf_counter()
+
     fig, axes = plt.subplots(1, 3, figsize=(16.2, 5.25))
     ax_xy, ax_xz, ax_yz = axes
     fig.subplots_adjust(
@@ -613,32 +654,35 @@ def write_publication_fig9_snapshot(
         rasterized=True,
     )
 
-    qx_indices = np.unique(
-        np.linspace(
-            0, x_xy.size - 1,
-            min(quiver_max_arrows_per_axis, x_xy.size)
-        ).astype(int)
-    )
-    qy_indices = np.unique(
-        np.linspace(
-            0, y_xy.size - 1,
-            min(quiver_max_arrows_per_axis, y_xy.size)
-        ).astype(int)
-    )
+    if magnetic_style == "circulation":
+        x_candidates = np.flatnonzero((x_xy >= x_limits[0]) & (x_xy <= x_limits[1]))
+        y_candidates = np.flatnonzero((y_xy >= y_limits[0]) & (y_xy <= y_limits[1]))
+        if not x_candidates.size or not y_candidates.size:
+            raise ValueError("Magnetic view does not intersect the field grid")
+        count = max(31, quiver_max_arrows_per_axis)
+        qx_indices = x_candidates[np.unique(np.linspace(0, x_candidates.size - 1,
+                                     min(count, x_candidates.size)).astype(int))]
+        qy_indices = y_candidates[np.unique(np.linspace(0, y_candidates.size - 1,
+                                     min(count, y_candidates.size)).astype(int))]
+    else:
+        qx_indices = np.unique(np.linspace(0, x_xy.size - 1,
+                              min(quiver_max_arrows_per_axis, x_xy.size)).astype(int))
+        qy_indices = np.unique(np.linspace(0, y_xy.size - 1,
+                              min(quiver_max_arrows_per_axis, y_xy.size)).astype(int))
     qx_grid, qy_grid = np.meshgrid(x_xy[qx_indices], y_xy[qy_indices])
     qbx = bx_matrix[np.ix_(qy_indices, qx_indices)]
     qby = by_matrix[np.ix_(qy_indices, qx_indices)]
     qmag = np.hypot(qbx, qby)
     qcolor_floor_t, qcolor_ceil_t = _positive_percentile_range(
-        qmag, magnetic_visible_pct, magnetic_color_pct
+        qmag, (1.0 if magnetic_style == "circulation" else magnetic_visible_pct), magnetic_color_pct
     )
     denominator = max(
         qcolor_ceil_t - qcolor_floor_t,
         np.finfo(float).eps,
     )
     qnorm = np.clip((qmag - qcolor_floor_t) / denominator, 0.0, 1.0)
-    qamp = np.power(qnorm, magnetic_gamma)
-    display_mask = qnorm > 0.0
+    qamp = np.ones_like(qnorm) if magnetic_style == "circulation" else np.power(qnorm, magnetic_gamma)
+    display_mask = (qmag > 0.0) if magnetic_style == "circulation" else (qnorm > 0.0)
     safe_qmag = np.where(qmag > 0.0, qmag, 1.0)
     u_direction = np.divide(
         qbx, safe_qmag, out=np.zeros_like(qbx), where=qmag > 0.0
@@ -649,6 +693,11 @@ def write_publication_fig9_snapshot(
     qu = np.ma.masked_where(~display_mask, u_direction * qamp)
     qv = np.ma.masked_where(~display_mask, v_direction * qamp)
     qc = np.ma.masked_where(~display_mask, qmag / 1.0e3)
+    arrow_spacing_um = min((x_limits[1] - x_limits[0]) / max(qx_indices.size - 1, 1),
+                           (y_limits[1] - y_limits[0]) / max(qy_indices.size - 1, 1)) * 1e6
+    if magnetic_style == "circulation":
+        qu = qu * (0.75 * arrow_spacing_um)
+        qv = qv * (0.75 * arrow_spacing_um)
     magnetic_quiver = ax_xy.quiver(
         qx_grid * 1.0e6,
         qy_grid * 1.0e6,
@@ -657,15 +706,15 @@ def write_publication_fig9_snapshot(
         qc,
         cmap="inferno",
         angles="xy",
-        scale_units="width",
-        scale=7.5,
-        width=0.0042,
+        scale_units="xy" if magnetic_style == "circulation" else "width",
+        scale=1.0 if magnetic_style == "circulation" else 7.5,
+        width=0.0022 if magnetic_style == "circulation" else 0.0042,
         headwidth=4.4,
         headlength=5.4,
         headaxislength=4.8,
         pivot="mid",
         alpha=0.96,
-        zorder=5,
+        zorder=7 if magnetic_style == "circulation" else 5,
     )
     magnetic_quiver.set_clim(
         qcolor_floor_t / 1.0e3,
@@ -756,7 +805,7 @@ def write_publication_fig9_snapshot(
         particle_h5=str(particle_path),
         field_h5=str(field_path),
         tracked_ids_npy=str(tracked_path),
-        n_electrons_total=frame.size,
+        n_electrons_total=total_particles,
         n_tracked_requested=int(tracked_ids.size),
         n_tracked_present=int(np.count_nonzero(tracked_present)),
         n_tracked_missing=int(missing_tracked.size),
@@ -771,11 +820,11 @@ def write_publication_fig9_snapshot(
         y_limits_m=(float(y_limits[0]), float(y_limits[1])),
         background_slab_half_width_m=slab_half_width,
         max_background_points_per_panel=max_background_points_per_panel,
-        n_background_xz_available=int(np.count_nonzero(background_xz_mask)),
+        n_background_xz_available=background_counts["xz"],
         n_background_xz_plotted=int(background_xz_indices.size),
-        n_background_yz_available=int(np.count_nonzero(background_yz_mask)),
+        n_background_yz_available=background_counts["yz"],
         n_background_yz_plotted=int(background_yz_indices.size),
-        n_background_xy_available=int(np.count_nonzero(background_xy_mask)),
+        n_background_xy_available=background_counts["xy"],
         n_background_xy_plotted=int(background_xy_indices.size),
         n_tracked_xz_plotted=int(tracked_xz_indices.size),
         n_tracked_yz_plotted=int(tracked_yz_indices.size),
@@ -804,6 +853,8 @@ def write_publication_fig9_snapshot(
         quiver_representation=(
             "inferno color encodes B_perp magnitude; arrows below the requested "
             "magnitude percentile are hidden and visible lengths scale nonlinearly"
+        ) if magnetic_style == "legacy" else (
+            "fixed-length direction arrows in visible window; inferno color encodes B_perp magnitude"
         ),
     )
 
@@ -840,6 +891,24 @@ def write_publication_fig9_snapshot(
             int(value) for value in missing_tracked
         ],
     }
+    if magnetic_style == "circulation":
+        manifest["magnetic_style"] = {
+            "name": magnetic_style, "sampling": "visible transverse window",
+            "shape": list(qmag.shape), "visible_arrows": int(np.count_nonzero(display_mask)),
+            "length": "fixed; direction only", "color": "B_perp magnitude [kT]",
+            "color_floor_percentile": 1.0, "above_particles": True,
+        }
+        manifest["magnetic_visible_percentile"] = 0.0
+        manifest["magnetic_length_gamma"] = None
+        manifest["result"]["quiver_representation"] = (
+            "fixed-length direction arrows in visible window; inferno color encodes B_perp magnitude")
+    if particle_cache_dir is not None:
+        manifest["performance"] = {
+            "particle_cache": str(cache_path), "cache_hit": cached is not None,
+            "preparation_seconds": preparation_seconds,
+            "drawing_seconds": time.perf_counter() - draw_started,
+        }
+        (output / "performance.json").write_text(json.dumps(manifest["performance"], indent=2) + "\n")
     manifest_path = output / "manifest.json"
     manifest_path.write_text(
         json.dumps(manifest, indent=2) + "\n",

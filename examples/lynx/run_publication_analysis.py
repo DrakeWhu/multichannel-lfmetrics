@@ -95,7 +95,8 @@ def call_cli(arguments):
     subprocess.run([sys.executable, "-B", "-m", "lfmetrics.cli", *arguments], check=True)
 
 
-def execute(plan, output, proof_path, source_sha, workers=2):
+def execute(plan, output, proof_path, source_sha, workers=2,
+            magnetic_style="legacy", particle_cache_dir=None):
     if type(workers) is not int or workers < 1:
         raise ValueError("workers must be a positive integer")
     proof = read_json(proof_path)
@@ -123,13 +124,16 @@ def execute(plan, output, proof_path, source_sha, workers=2):
                   "--output-dir", str(output / "selection")])
         call_cli(["backtrack-bunch", run, "--ids", str(output / "selection/final_bunch_ids.npy"),
                   "--species", "electrons", "--diagnostics-dir", "3D",
-                  "--output-dir", str(output / "backtracking")])
+                  "--output-dir", str(output / "backtracking"), "--workers", str(workers)])
     reports = []
+    render_options = ["--magnetic-style", magnetic_style]
+    if particle_cache_dir is not None:
+        render_options += ["--particle-cache-dir", str(particle_cache_dir)]
     if plan["pending_steps"]:
         call_cli(["render-publication-frames", run,
                   "--ids", str(output / "selection/final_bunch_ids.npy"),
                   "--output-dir", str(output / "fig9_new"),
-                  "--case-label", plan["case_label"], "--workers", str(workers),
+                  "--case-label", plan["case_label"], "--workers", str(workers), *render_options,
                   "--steps", *map(str, plan["pending_steps"])])
         reports = read_json(output / "fig9_new/batch_summary.json")["frames"]
         if sorted(item["step"] for item in reports) != plan["pending_steps"]:
@@ -153,6 +157,8 @@ def execute(plan, output, proof_path, source_sha, workers=2):
     (output / "analysis_provenance.json").write_text(json.dumps({
         "status": "PASS", "analysis_sha": source_sha, "analysis_repo": str(repo),
         "source_validation": str(proof_path), "plan": plan, "workers": workers,
+        "magnetic_style": magnetic_style,
+        "particle_cache_dir": None if particle_cache_dir is None else str(Path(particle_cache_dir).resolve()),
         "reused_products_directory": plan["reuse"],
         "note": "Reused products retain their original manifests and source paths.",
         "frames": sorted(index, key=lambda item: item["step"]),
@@ -169,13 +175,20 @@ def main():
     parser.add_argument("--source-validation", type=Path)
     parser.add_argument("--source-sha")
     parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--rerender", action="store_true", help="Render all figures again, reusing analysis products")
+    parser.add_argument("--magnetic-style", choices=("legacy", "circulation"), default="legacy")
+    parser.add_argument("--particle-cache-dir", type=Path)
     args = parser.parse_args()
     plan = make_plan(args.run, args.reuse)
+    if args.rerender:
+        plan["reused_steps"] = []
+        plan["pending_steps"] = list(plan["steps"])
     print(json.dumps(plan, indent=2), flush=True)
     if not args.plan:
         if None in (args.output, args.source_validation, args.source_sha):
             parser.error("execution requires --output, --source-validation and --source-sha")
-        execute(plan, args.output, args.source_validation, args.source_sha, args.workers)
+        execute(plan, args.output, args.source_validation, args.source_sha, args.workers,
+                args.magnetic_style, args.particle_cache_dir)
 
 
 if __name__ == "__main__":

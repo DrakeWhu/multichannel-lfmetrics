@@ -1,5 +1,9 @@
 # Publication frame rendering performance
 
+For the next iteration (selected-state parallel tracking, exact display caches
+and the visible-window magnetic preset), see
+[PUBLICATION_CACHE_AND_CIRCULATION.md](PUBLICATION_CACHE_AND_CIRCULATION.md).
+
 The reference implementation is commit
 `0faa395158cebeb063fcfcb320894a63e5e2a11a` on
 `publication-field-visualization`. Keep the running LYNX checkout pinned to that

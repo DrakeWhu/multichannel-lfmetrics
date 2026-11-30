@@ -55,7 +55,7 @@ class PublicationFrameReuseTests(unittest.TestCase):
                 )
 
             self.assertEqual(len(full_id_checks), 1)
-            self.assertEqual(len(membership_calls), 2)
+            self.assertEqual(len(membership_calls), 1)
             self.assertEqual(result.n_tracked_present, 16)
             self.assertEqual(result.n_tracked_missing, 1)
             manifest = json.loads(Path(result.manifest_json).read_text())

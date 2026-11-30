@@ -82,6 +82,21 @@ class LynxRestartTests(unittest.TestCase):
             result = self.invoke(run, proof, linked, "--reuse", str(resumed))
             self.assertNotIn("[LYNX] stage=", result.stdout)
             self.assertEqual(len(read_json(linked / "analysis_provenance.json")["frames"]), 2)
+            # The LYNX replot path refreshes all figures while preserving products.
+            refreshed = root / "refreshed"
+            self.invoke(run, proof, refreshed, "--reuse", str(resumed), "--rerender",
+                        "--magnetic-style", "circulation", "--particle-cache-dir", str(root / "cache"),
+                        "--workers", "4")
+            refreshed_summary = read_json(refreshed / "analysis_provenance.json")
+            self.assertEqual(refreshed_summary["workers"], 4)
+            self.assertEqual(refreshed_summary["plan"]["reused_steps"], [])
+            self.assertEqual([frame["status"] for frame in refreshed_summary["frames"]], ["rendered"] * 2)
+            self.assertTrue((root / "cache/step_000700.npz").is_file())
+            warmed = root / "warmed"
+            self.invoke(run, proof, warmed, "--reuse", str(refreshed), "--rerender",
+                        "--magnetic-style", "circulation", "--particle-cache-dir", str(root / "cache"))
+            self.assertTrue(all(frame["performance"]["cache_hit"] for frame in
+                                read_json(warmed / "fig9_new/batch_summary.json")["frames"]))
             # Source threshold mismatch fails during planning, before output creation.
             summary = original / "selection/selection_summary.json"
             data = read_json(summary)

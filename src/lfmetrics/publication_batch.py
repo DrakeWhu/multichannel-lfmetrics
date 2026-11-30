@@ -39,6 +39,9 @@ def _render_frame(options: dict) -> dict:
         result = write_publication_fig9_snapshot(**options)
         report = {"status": "rendered", "step": result.step,
                   "result": asdict(result)}
+        timing_path = Path(result.output_png).parent / "performance.json"
+        if timing_path.is_file():
+            report["performance"] = json.loads(timing_path.read_text())
     except ValueError as error:
         if str(error) != "None of the tracked final-bunch IDs are present in this frame":
             raise

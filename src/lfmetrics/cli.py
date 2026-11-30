@@ -109,6 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
     backtrack.add_argument("--ids", type=Path, required=True)
     backtrack.add_argument("--species", default="electrons")
     backtrack.add_argument("--diagnostics-dir", default="3D")
+    backtrack.add_argument("--workers", type=int, default=1)
+    backtrack.add_argument("--read-block-size", type=int, default=65536)
     backtrack.add_argument("--output-dir", type=Path, required=True)
 
     publication_frames = subparsers.add_parser(
@@ -120,6 +122,8 @@ def build_parser() -> argparse.ArgumentParser:
     publication_frames.add_argument("--output-dir", type=Path, required=True)
     publication_frames.add_argument("--case-label", required=True)
     publication_frames.add_argument("--workers", type=int, default=1)
+    publication_frames.add_argument("--magnetic-style", choices=("legacy", "circulation"), default="legacy")
+    publication_frames.add_argument("--particle-cache-dir", type=Path)
     publication_frames.add_argument("--steps", type=int, nargs="+", default=None)
     publication_frames.add_argument("--particle-directory", default="3D")
     publication_frames.add_argument("--field-directory", default="fields3D")
@@ -257,6 +261,7 @@ def backtrack_bunch_command(args: argparse.Namespace) -> Path:
         target_ids,
         species=args.species,
         diagnostics_dir=args.diagnostics_dir,
+        workers=args.workers, read_block_size=args.read_block_size,
     )
     summary = write_tracking_outputs(result, args.output_dir)
     print(json.dumps(summary, indent=2))
@@ -328,6 +333,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
             case_label=args.case_label, workers=args.workers, steps=args.steps,
             particle_directory=args.particle_directory,
             field_directory=args.field_directory,
+            snapshot_options={"magnetic_style": args.magnetic_style,
+                              "particle_cache_dir": args.particle_cache_dir},
         )
         output = args.output_dir
     elif args.command == "analyze-trajectories":
