@@ -21,6 +21,25 @@ manifest. Fixed arrow length carries no magnetic-amplitude information.
 
 ## Display-particle cache
 
+### Field-cut markers
+
+The circulation preset now marks the actual transverse field cut with a dotted
+vertical line in both longitudinal panels, at
+`xi = actual_z_xy - z_front_grid`. Each panel states its plane and actual normal
+coordinate. The figure explains that colored particles are a projection of all
+present final-cohort IDs, while gray particles come from finite-width slabs about
+the requested cohort-median coordinates.
+
+`slice_annotations` in the manifest records requested/actual coordinates,
+interpolation method, source cells and interpolation weights. For nearest-cell
+sampling, the marker follows the actual selected cell, rather than the requested
+median. No particle selection, field cut or cache signature is changed.
+`--slice-markers` enables this for legacy figures; `--no-slice-markers` disables
+it. Legacy defaults remain unmarked for reproducibility. Existing display caches
+can be reused for this style-only change.
+
+### Cache contents
+
 Pass `--particle-cache-dir DIRECTORY` to `render-publication-frames`.
 The first render reads and validates the raw frame, then caches every present
 tracked particle plus the three deterministic background samples. Full-frame

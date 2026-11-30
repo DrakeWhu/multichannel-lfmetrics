@@ -343,6 +343,7 @@ def write_publication_fig9_snapshot(
     dpi: int = 220,
     magnetic_style: str = "legacy",
     particle_cache_dir: str | Path | None = None,
+    show_slice_markers: bool | None = None,
 ) -> PublicationFig9SnapshotResult:
     """Write one refined three-panel field/particle snapshot.
 
@@ -416,6 +417,10 @@ def write_publication_fig9_snapshot(
 
     if magnetic_style not in {"legacy", "circulation"}:
         raise ValueError("magnetic_style must be legacy or circulation")
+    if show_slice_markers is None:
+        show_slice_markers = magnetic_style == "circulation"
+    if type(show_slice_markers) is not bool:
+        raise ValueError("show_slice_markers must be a boolean or None")
     started = time.perf_counter()
     cache_path, context, cached = None, None, None
     if particle_cache_dir is not None:
@@ -786,6 +791,12 @@ def write_publication_fig9_snapshot(
     _panel_label(ax_xy, "(a)")
     _panel_label(ax_xz, "(b)")
     _panel_label(ax_yz, "(c)")
+    slice_annotations = None
+    if show_slice_markers:
+        from .publication_annotations import annotate_field_slices
+        slice_annotations = annotate_field_slices(
+            fig, (ax_xy, ax_xz, ax_yz), (ez_xy, ez_xz, ez_yz),
+            z_front_grid_m=z_front_grid, slab_half_width_m=slab_half_width)
     fig.suptitle(
         f"{case_label} — step {frame.step}, t = {frame.time_s * 1.0e15:.2f} fs",
         fontsize=12,
@@ -891,6 +902,8 @@ def write_publication_fig9_snapshot(
             int(value) for value in missing_tracked
         ],
     }
+    if slice_annotations is not None:
+        manifest["slice_annotations"] = slice_annotations
     if magnetic_style == "circulation":
         manifest["magnetic_style"] = {
             "name": magnetic_style, "sampling": "visible transverse window",

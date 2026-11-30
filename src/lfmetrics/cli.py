@@ -124,6 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
     publication_frames.add_argument("--workers", type=int, default=1)
     publication_frames.add_argument("--magnetic-style", choices=("legacy", "circulation"), default="legacy")
     publication_frames.add_argument("--particle-cache-dir", type=Path)
+    publication_frames.add_argument("--slice-markers", action=argparse.BooleanOptionalAction,
+                                    default=None, help="Mark actual field cuts (default: on for circulation style)")
     publication_frames.add_argument("--steps", type=int, nargs="+", default=None)
     publication_frames.add_argument("--particle-directory", default="3D")
     publication_frames.add_argument("--field-directory", default="fields3D")
@@ -334,7 +336,8 @@ def _main(argv: Sequence[str] | None = None) -> int:
             particle_directory=args.particle_directory,
             field_directory=args.field_directory,
             snapshot_options={"magnetic_style": args.magnetic_style,
-                              "particle_cache_dir": args.particle_cache_dir},
+                              "particle_cache_dir": args.particle_cache_dir,
+                              "show_slice_markers": args.slice_markers},
         )
         output = args.output_dir
     elif args.command == "analyze-trajectories":
